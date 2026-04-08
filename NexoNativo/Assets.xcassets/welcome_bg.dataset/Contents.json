@@ -1,0 +1,12 @@
+{
+  "data" : [
+    {
+      "filename" : "welcome_bg.gif",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
