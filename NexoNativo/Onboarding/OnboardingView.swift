@@ -1,12 +1,21 @@
+//
+//  OnboardingView.swift
+//  NexoNativo
+//
+//  Created by ADMIN UNACH on 08/04/26.
+//
+
+import SwiftUI
+
 struct OnboardingView: View {
     @StateObject private var viewModel = OnboardingViewModel()
     
     var body: some View {
         ZStack {
-            // Fondo oscuro profundo para toda la experiencia
-            Color.black.ignoresSafeArea()
+            AmbientBackground()
+                .opacity(0.5)
+                .ignoresSafeArea()
             
-            // Máquina de estados visual
             switch viewModel.currentStep {
             case .role:
                 RoleSelectionView(viewModel: viewModel)
@@ -15,14 +24,28 @@ struct OnboardingView: View {
                 NameInputView(viewModel: viewModel)
                     .transition(transicionFluida)
             case .location:
-                Text("Globo 3D en construcción 🌍")
-                    .foregroundColor(.white)
+                LocationInputView(viewModel: viewModel)
+                    .transition(transicionFluida)
+            case .audio:
+                AudioInputView(viewModel: viewModel)
+                    .transition(transicionFluida)
+            case .narrative:
+                NarrativeProposalView(viewModel: viewModel)
+                    .transition(transicionFluida)
+            case .auth:
+                AuthInputView(viewModel: viewModel)
+                    .transition(transicionFluida)
+            case .businessDetails:
+                BusinessProfileView(viewModel: viewModel)
                     .transition(transicionFluida)
             default:
                 EmptyView()
             }
+        }.onAppear {
+            viewModel.limpiarDatos()
         }
     }
+    
     
     // Una transición personalizada: entra por la derecha, sale por la izquierda
     private var transicionFluida: AnyTransition {

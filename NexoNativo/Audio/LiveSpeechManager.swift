@@ -1,106 +1,121 @@
+
 import AVFoundation
 import Speech
 import SwiftUI
+internal import Combine
 
+@MainActor
 class LiveSpeechManager: ObservableObject {
+    
     @Published var transcript: String = ""
     @Published var isRecording = false
-    @Published var audioLevel: CGFloat = 0.0 // Para que los anillos vibren
+    @Published var audioLevel: CGFloat = 0.0
     
-    private var audioEngine: AVAudioEngine?
+    private let audioEngine = AVAudioEngine()
+    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "es-MX"))
+    
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
-    private let recognizer: SFSpeechRecognizer?
-    
-    init() {
-        recognizer = SFSpeechRecognizer(locale: Locale(identifier: "es-MX"))
-    }
-    
+        
     func requestPermissions() async -> Bool {
-        let hasSpeechAuth = await SFSpeechRecognizer.requestAuthorization()
-        let hasAudioAuth = await AVAudioApplication.requestRecordPermission()
-        return hasSpeechAuth && hasAudioAuth
-    }
-    
-    func startRecording() {
-        // Limpiamos la transcripción anterior
-        DispatchQueue.main.async { self.transcript = "" }
-        
-        task?.cancel()
-        task = nil
-        
-        let audioSession = AVAudioSession.sharedInstance()
-        do {
-            try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch { return }
-        
-        audioEngine = AVAudioEngine()
-        guard let audioEngine = audioEngine else { return }
-        let inputNode = audioEngine.inputNode
-        
-        request = SFSpeechAudioBufferRecognitionRequest()
-        guard let request = request, let recognizer = recognizer, recognizer.isAvailable else { return }
-        
-        request.shouldReportPartialResults = true
-        
-        // Regla de privacidad: En dispositivo físico forzamos que no use internet.
-        #if !targetEnvironment(simulator)
-        request.requiresOnDeviceRecognition = true
-        #endif
-        
-        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            if let result = result {
-                DispatchQueue.main.async {
-                    self?.transcript = result.bestTranscription.formattedString
+            let hasAudioAuth = await AVAudioApplication.requestRecordPermission()
+            let hasSpeechAuth: Bool = await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { status in
+                    continuation.resume(returning: status == .authorized)
                 }
             }
-            if error != nil {
-                self?.stopRecording()
+            return hasSpeechAuth && hasAudioAuth
+        }
+        
+    func startRecording() {
+        
+        #if targetEnvironment(simulator)
+        self.isRecording = true
+        self.transcript = ""
+        
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            self.transcript = "Simulación de voz en el simulador"
+        }
+        return
+        #endif
+        
+        stopRecording()
+        
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord,
+                                    mode: .default,
+                                    options: [.defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP])
+            try session.setActive(true)
+            
+            request = SFSpeechAudioBufferRecognitionRequest()
+            guard let request = request else { return }
+            
+            request.shouldReportPartialResults = true
+            request.requiresOnDeviceRecognition = false
+            
+            let inputNode = audioEngine.inputNode
+            
+            task = recognizer?.recognitionTask(with: request) { [weak self] result, error in
+                guard let self else { return }
+                
+                if let result = result {
+                    self.transcript = result.bestTranscription.formattedString
+                }
+                
+                if error != nil || result?.isFinal == true {
+                    self.stopRecording()
+                }
             }
+            
+            let format = inputNode.outputFormat(forBus: 0)
+            
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+                guard let self else { return }
+                self.request?.append(buffer)
+                self.updateAudioLevel(buffer)
+            }
+            
+            audioEngine.prepare()
+            try audioEngine.start()
+            
+            isRecording = true
+            transcript = ""
+            
+        } catch {
+            print("❌ Error: \(error.localizedDescription)")
+            stopRecording()
         }
-        
-        let recordingFormat = inputNode.outputFormat(forBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self] buffer, _ in
-            self?.request?.append(buffer)
-            self?.calcularVolumen(buffer: buffer) // Animación
-        }
-        
-        audioEngine.prepare()
-        try? audioEngine.start()
-        
-        DispatchQueue.main.async { self.isRecording = true }
     }
-    
+        
     func stopRecording() {
-        audioEngine?.stop()
-        audioEngine?.inputNode.removeTap(onBus: 0)
+        guard isRecording else { return }
+        
+        audioEngine.stop()
+        audioEngine.inputNode.removeTap(onBus: 0)
+        
         request?.endAudio()
         task?.finish()
         
-        DispatchQueue.main.async { 
-            self.isRecording = false
-            self.audioLevel = 0.0
-        }
+        isRecording = false
+        audioLevel = 0
     }
     
-    // Matemática simple para hacer vibrar el UI basado en el buffer en vivo
-    private func calcularVolumen(buffer: AVAudioPCMBuffer) {
-        guard let channelData = buffer.floatChannelData?[0] else { return }
-        let frames = buffer.frameLength
+    private func updateAudioLevel(_ buffer: AVAudioPCMBuffer) {
+        guard let data = buffer.floatChannelData?[0] else { return }
+        
+        let frames = Int(buffer.frameLength)
         var sum: Float = 0
         
-        for i in 0..<Int(frames) {
-            sum += abs(channelData[i])
+        for i in 0..<frames {
+            sum += abs(data[i])
         }
         
-        let average = sum / Float(frames)
-        let level = CGFloat(min(max(average * 5.0, 0.0), 1.0))
+        let avg = sum / Float(frames)
+        let level = min(max(avg * 8, 0), 1)
         
-        DispatchQueue.main.async {
-            withAnimation(.interactiveSpring(response: 0.1)) {
-                self.audioLevel = level
-            }
+        withAnimation(.easeOut(duration: 0.1)) {
+            audioLevel = CGFloat(level)
         }
     }
 }

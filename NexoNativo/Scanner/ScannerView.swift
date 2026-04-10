@@ -9,12 +9,14 @@
 import SwiftUI
 import Vision
 import AVFoundation
+internal import Combine
 
-// El manager ajustado para atrapar fotos
 class CameraMLManager: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    
     @Published var clasificacion: String = "Buscando objeto..."
     @Published var confianza: Float = 0.0
     @Published var fotoCapturada: UIImage? = nil
+    @Published var isPaused = false
     
     let session = AVCaptureSession()
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -36,11 +38,12 @@ class CameraMLManager: NSObject, ObservableObject, AVCaptureVideoDataOutputSampl
             videoOutput.setSampleBufferDelegate(self, queue: DispatchQueue(label: "videoQueue"))
         }
         session.commitConfiguration()
-        
         Task { session.startRunning() }
     }
     
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard !isPaused else { return }
+        
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         self.lastPixelBuffer = pixelBuffer
         
@@ -52,7 +55,7 @@ class CameraMLManager: NSObject, ObservableObject, AVCaptureVideoDataOutputSampl
                 
                 if let mejor = results.first {
                     await MainActor.run {
-                        self.clasificacion = mejor.identifier
+                        self.clasificacion = self.traducirCategoria(mejor.identifier)
                         self.confianza = mejor.confidence
                     }
                 }
@@ -60,8 +63,9 @@ class CameraMLManager: NSObject, ObservableObject, AVCaptureVideoDataOutputSampl
         }
     }
     
-    // Función para "congelar" la imagen actual
     func capturarFotograma() {
+        self.isPaused = true
+        
         guard let pixelBuffer = lastPixelBuffer else { return }
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         let context = CIContext()
@@ -70,31 +74,66 @@ class CameraMLManager: NSObject, ObservableObject, AVCaptureVideoDataOutputSampl
             DispatchQueue.main.async { self.fotoCapturada = image }
         }
     }
+    
+    func reanudarCamara() {
+        self.isPaused = false
+        self.fotoCapturada = nil
+        self.clasificacion = "Buscando objeto..."
+        self.confianza = 0.0
+    }
+    
+    private func traducirCategoria(_ raw: String) -> String {
+        let diccionario: [String: String] = [
+            "consumer_electronics": "Electrónicos",
+            "structure": "Estructura / Decoración",
+            "furniture": "Mueble de Diseño",
+            "clothing": "Prenda Textil",
+            "food": "Alimento Artesanal",
+            "tool": "Herramienta",
+            "pottery": "Cerámica / Barro",
+            "bag": "Bolso / Accesorio",
+            "footwear": "Calzado"
+        ]
+        let key = raw.lowercased().replacingOccurrences(of: " ", with: "_")
+        return diccionario[key] ?? raw.capitalized
+    }
 }
-
-// La Vista del Escáner
 struct ScannerView: View {
     @StateObject private var cameraManager = CameraMLManager()
     @State private var navegarAEditor = false
+    
+    @Binding var isPresented: Bool
     
     var body: some View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
                 
-                // Vista de Cámara (Usa tu CameraPreview aquí si ya lo tienes, o un fondo temporal)
                 CameraPreview(session: cameraManager.session)
                     .ignoresSafeArea()
                 
                 VStack {
+                    HStack {
+                        Button {
+                            isPresented = false 
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 32))
+                                .foregroundColor(.white.opacity(0.8))
+                                .padding()
+                        }
+                        Spacer()
+                    }
+                    Spacer()
+                }
+                
+                VStack {
                     Spacer()
                     
-                    // Etiqueta de la IA
                     VStack(spacing: 8) {
                         Text(cameraManager.clasificacion.capitalized)
                             .font(.title2).bold()
                             .foregroundColor(.white)
-                        
                         Text("Confianza: \(Int(cameraManager.confianza * 100))%")
                             .font(.caption)
                             .foregroundColor(cameraManager.confianza > 0.7 ? .green : .orange)
@@ -105,7 +144,6 @@ struct ScannerView: View {
                     .cornerRadius(20)
                     .padding(.horizontal, 40)
                     
-                    // Botón de Captura
                     Button {
                         cameraManager.capturarFotograma()
                         navegarAEditor = true
@@ -119,20 +157,54 @@ struct ScannerView: View {
                             .cornerRadius(16)
                     }
                     .padding(30)
-                    .disabled(cameraManager.confianza < 0.5) // Solo deja si está seguro
+                    .disabled(cameraManager.confianza < 0.5)
                     .opacity(cameraManager.confianza < 0.5 ? 0.5 : 1)
                 }
             }
             .navigationDestination(isPresented: $navegarAEditor) {
                 if let foto = cameraManager.fotoCapturada {
-                    ProductEditorView(imagen: foto, categoria: cameraManager.clasificacion)
+                    // Le pasamos el binding al editor para que pueda cerrar todo
+                    ProductEditorView(imagen: foto, categoria: cameraManager.clasificacion, isScannerPresented: $isPresented)
                 }
             }
         }
     }
 }
 
-// Componente necesario para mostrar la cámara
+struct FirstTimeScannerView: View {
+    @EnvironmentObject var authManager: AuthManager
+    
+    var body: some View {
+        let scannerBinding = Binding(
+            get: { authManager.isFirstTimeProducer },
+            set: { newValue in authManager.isFirstTimeProducer = newValue }
+        )
+        
+        VStack(spacing: 0) {
+            VStack {
+                Text("Sube tu primer producto")
+                    .font(.title2).bold()
+                    .foregroundColor(.white)
+                Text("Usa la IA para detectar y tasar tu obra.")
+                    .font(.subheadline)
+                    .foregroundColor(.gray)
+            }
+            .padding()
+            .frame(maxWidth: .infinity)
+            .background(Color(white: 0.1))
+            
+            ScannerView(isPresented: scannerBinding)
+            
+            Button("Saltar por ahora") {
+                withAnimation { authManager.isFirstTimeProducer = false }
+            }
+            .foregroundColor(.gray)
+            .padding()
+        }
+        .background(Color.black.ignoresSafeArea())
+    }
+}
+
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
     class VideoPreviewView: UIView {

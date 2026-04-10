@@ -10,23 +10,31 @@ import SwiftUI
 import PhotosUI
 import FirebaseAuth
 import FirebaseFirestore
+internal import Combine
 
-// El "Cerebro" específico del Perfil
 @MainActor
 class PerfilViewModel: ObservableObject {
     @Published var nombre: String = "Cargando..."
     @Published var rol: String = "..."
     @Published var profileImageURL: String? = nil
     @Published var isUploading = false
+    @Published var biografia: String = ""
     
     func cargarDatos() {
         guard let uid = Auth.auth().currentUser?.uid else { return }
         
-        Firestore.firestore().collection("users").document(uid).getDocument { snapshot, error in
-            if let data = snapshot?.data() {
-                self.nombre = data["fullName"] as? String ?? "Usuario"
-                self.rol = data["role"] as? String ?? "Productor"
-                self.profileImageURL = data["profileImageURL"] as? String
+        Task {
+            do {
+                let snapshot = try await Firestore.firestore().collection("users").document(uid).getDocument()
+                
+                if let data = snapshot.data() {
+                    self.nombre = data["fullName"] as? String ?? "Usuario"
+                    self.rol = data["role"] as? String ?? "Productor"
+                    self.profileImageURL = data["profileImageURL"] as? String
+                    self.biografia = data["biography"] as? String ?? "Sin biografía aún."
+                }
+            } catch {
+                print("❌ Error al descargar perfil: \(error.localizedDescription)")
             }
         }
     }
@@ -47,7 +55,6 @@ class PerfilViewModel: ObservableObject {
     }
 }
 
-// La Vista
 struct PerfilView: View {
     @EnvironmentObject var authManager: AuthManager
     @StateObject private var viewModel = PerfilViewModel()
@@ -58,7 +65,8 @@ struct PerfilView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
+                AmbientBackground()
+                    .ignoresSafeArea()
                 
                 VStack(spacing: 30) {
                     
@@ -89,7 +97,6 @@ struct PerfilView: View {
                                     .frame(width: 120, height: 120)
                             }
                             
-                            // Iconito de "Editar" encima de la foto
                             Image(systemName: "camera.fill")
                                 .font(.system(size: 14, weight: .bold))
                                 .foregroundColor(.black)
@@ -99,7 +106,6 @@ struct PerfilView: View {
                                 .offset(x: -5, y: -5)
                         }
                     }
-                    // 👇 Cuando el usuario elige una foto, esto se dispara
                     .onChange(of: seleccionGaleria) { _, nuevoItem in
                         Task {
                             if let data = try? await nuevoItem?.loadTransferable(type: Data.self),
@@ -115,9 +121,19 @@ struct PerfilView: View {
                             .font(.title).bold()
                             .foregroundColor(.white)
                         
-                        Text(viewModel.rol)
+                        Text(viewModel.rol.lowercased() == "buyer" ? "Comprador" : "Vendedor" )
                             .font(.headline)
                             .foregroundColor(.cyan)
+                        
+                        if !viewModel.biografia.isEmpty {
+                            Text("\"\(viewModel.biografia)\"")
+                                .font(.body)
+                                .italic()
+                                .foregroundColor(.gray)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 30)
+                                .padding(.top, 10)
+                        }
                     }
                     
                     Spacer()

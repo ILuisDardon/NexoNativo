@@ -1,3 +1,13 @@
+//
+//  NameInputView.swift
+//  NexoNativo
+//
+//  Created by ADMIN UNACH on 08/04/26.
+//
+
+import SwiftUI
+
+
 struct NameInputView: View {
     @ObservedObject var viewModel: OnboardingViewModel
     @FocusState private var isTextFieldFocused: Bool
@@ -19,7 +29,7 @@ struct NameInputView: View {
                 .submitLabel(.continue)
                 .onSubmit {
                     if !viewModel.name.isEmpty {
-                        viewModel.avanzar(a: .location)
+                        viewModel.siguientePasoInteligente()
                     }
                 }
             
@@ -28,7 +38,7 @@ struct NameInputView: View {
             // Botón de continuar que solo aparece si ya escribió algo
             if !viewModel.name.isEmpty {
                 Button(action: {
-                    viewModel.avanzar(a: .location)
+                    viewModel.siguientePasoInteligente()
                 }) {
                     Image(systemName: "arrow.right.circle.fill")
                         .font(.system(size: 60))

@@ -1,8 +1,16 @@
+//
+//  AudioInputView.swift
+//  NexoNativo
+//
+//  Created by ADMIN UNACH on 08/04/26.
+//
+
+
 import SwiftUI
 
 struct AudioInputView: View {
     @ObservedObject var viewModel: OnboardingViewModel
-    @StateObject private var audioManager = AudioRecorderManager()
+    @StateObject private var speechManager = LiveSpeechManager()
     @State private var mostrarBotonSiguiente = false
     
     var body: some View {
@@ -21,32 +29,54 @@ struct AudioInputView: View {
             
             Spacer()
             
-            // El Anillo Reactivo
+            if !speechManager.transcript.isEmpty {
+                Text(speechManager.transcript)
+                    .font(.body)
+                    .foregroundColor(.cyan)
+                    .italic()
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 30)
+                    .frame(height: 80)
+            } else {
+                Color.clear.frame(height: 80)
+            }
+            
             ZStack {
-                // Ondas de expansión (reaccionan al audio)
                 Circle()
-                    .stroke(Color.blue.opacity(0.3), lineWidth: audioManager.isRecording ? 10 + (audioManager.audioLevel * 40) : 2)
-                    .frame(width: 150, height: 150)
-                    // Efecto de latido basado en los decibelios
-                    .scaleEffect(audioManager.isRecording ? 1.0 + (audioManager.audioLevel * 0.4) : 1.0)
-                
-                // Botón central del micrófono
+                    .stroke(
+                        speechManager.isRecording
+                        ? Color.blue.opacity(0.6)
+                        : Color.gray.opacity(0.3),
+                        lineWidth: speechManager.isRecording
+                        ? 8 + (speechManager.audioLevel * 50)
+                        : 2
+                    )
+        
                 Button(action: {
-                    if audioManager.isRecording {
-                        audioManager.detenerGrabacion()
-                        withAnimation(.spring()) { mostrarBotonSiguiente = true }
+                    if speechManager.isRecording {
+                        speechManager.stopRecording()
+                        
+                        withAnimation(.spring()) {
+                            mostrarBotonSiguiente = true
+                        }
                     } else {
-                        audioManager.verificarPermisosYGrabar()
-                        withAnimation { mostrarBotonSiguiente = false }
+                        mostrarBotonSiguiente = false
+                        
+                        Task {
+                            let ok = await speechManager.requestPermissions()
+                            if ok {
+                                speechManager.startRecording()
+                            }
+                        }
                     }
                 }) {
                     ZStack {
                         Circle()
-                            .fill(audioManager.isRecording ? Color.red : Color.blue)
+                            .fill(speechManager.isRecording ? Color.red : Color.blue)
                             .frame(width: 100, height: 100)
-                            .shadow(color: audioManager.isRecording ? .red.opacity(0.5) : .blue.opacity(0.5), radius: 15)
+                            .shadow(color: speechManager.isRecording ? .red.opacity(0.5) : .blue.opacity(0.5), radius: 15)
                         
-                        Image(systemName: audioManager.isRecording ? "stop.fill" : "mic.fill")
+                        Image(systemName: speechManager.isRecording ? "stop.fill" : "mic.fill")
                             .font(.system(size: 40))
                             .foregroundColor(.white)
                     }
@@ -55,10 +85,10 @@ struct AudioInputView: View {
             
             Spacer()
             
-            // Botón para avanzar a la pantalla final de Auth
             if mostrarBotonSiguiente {
                 Button(action: {
-                    viewModel.avanzar(a: .auth)
+                    viewModel.rawTranscription = speechManager.transcript
+                    viewModel.siguientePasoInteligente()
                 }) {
                     Text("Continuar")
                         .font(.headline)
@@ -67,15 +97,11 @@ struct AudioInputView: View {
                         .frame(maxWidth: .infinity)
                         .background(Color.white.opacity(0.2))
                         .cornerRadius(16)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16)
-                                .stroke(Color.white, lineWidth: 1)
-                        )
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white, lineWidth: 1))
                         .padding(.horizontal, 40)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
-                // Espaciador invisible para que no brinque la UI
                 Color.clear.frame(height: 50).padding(.bottom, 0)
             }
             
